@@ -54,6 +54,16 @@ erDiagram
     }
 ```
 
+선 끝의 기호는 상대 쪽이 몇 건까지 연결되는지 나타냅니다.
+
+| 기호 | 뜻 |
+|---|---|
+| 세로선 2개 | 정확히 1건 |
+| 동그라미 + 세로선 | 0건 또는 1건 |
+| 동그라미 + 갈라진 선 | 0건 이상 |
+
+예매와 결제는 1:1이지만, 결제하지 않은 예매도 있을 수 있어서 결제 쪽이 "0건 또는 1건"입니다.
+
 | 테이블 | 역할 | 관계 |
 |---|---|---|
 | member | 회원 | 회원 1 : N 예매 |
@@ -82,46 +92,284 @@ VS Code의 SQLite3 Editor 확장을 사용했습니다. 새 DB 파일에서 아�
 - `queries.sql`의 13~15번은 DB를 변경하므로 번호 순서대로 한 번만 실행합니다.
 - 제출한 `movie.db`는 모든 쿼리를 실행한 상태입니다. 14번에서 예매 1건을 삭제해 예매가 14건입니다.
 
-## 쿼리 목록과 결과
+## 쿼리와 실행 결과
 
-| 번호 | 확인하는 내용 | 사용한 문법 | 결과 |
-|---|---|---|---|
-| 1 | 2026년 12월 1일 이후 개봉한 영화 | WHERE | [보기](results/01_where.png) |
-| 2 | 최신 개봉일 순 영화 목록 | ORDER BY | [보기](results/02_order_by.png) |
-| 3 | 가장 최근에 한 예매 5건 | LIMIT | [보기](results/03_limit.png) |
-| 4 | 카드로 결제하고 완료된 결제 | WHERE, AND | [보기](results/04_where_and.png) |
-| 5 | 예매마다 예매한 회원 이름 | INNER JOIN | [보기](results/05_inner_join.png) |
-| 6 | 누가 어떤 영화를 언제 보는지 | INNER JOIN 2번 | [보기](results/06_inner_join_3tables.png) |
-| 7 | 예매한 적 없는 회원 | LEFT JOIN | [보기](results/07_left_join_member.png) |
-| 8 | 결제하지 않은 예매 | LEFT JOIN | [보기](results/08_left_join_payment.png) |
-| 9 | 영화별 예매 건수 | COUNT, GROUP BY | [보기](results/09_count.png) |
-| 10 | 결제 수단별 매출 합계 | SUM, GROUP BY | [보기](results/10_sum.png) |
-| 11 | 결제 수단별 평균 결제 금액 | AVG, GROUP BY | [보기](results/11_avg.png) |
-| 12 | 전체 평균보다 비싼 결제 | 서브쿼리 | [보기](results/12_subquery.png) |
-| 13 | 1번 예매의 좌석 변경 | UPDATE | [전](results/13_update_before.png) / [후](results/13_update_after.png) |
-| 14 | 결제하지 않은 15번 예매 삭제 | DELETE | [전](results/14_delete_before.png) / [후](results/14_delete_after.png) |
-| 15 | 예매의 회원 번호에 인덱스 생성 | CREATE INDEX | [보기](results/15_index.png) |
+### 기본 조회
 
-인덱스는 회원별 예매를 찾거나 회원과 조인할 때 `member_id`를 자주 사용하기 때문에 적용했습니다.
+#### 1. 2026년 12월 1일 이후 개봉한 영화 확인 (WHERE)
+
+개봉일이 2026-12-01과 같거나 늦은 영화만 남깁니다. 날짜 형식을 통일해서 글자로 저장해도 비교할 수 있습니다.
+
+```sql
+SELECT title, release_date
+FROM movie
+WHERE release_date >= '2026-12-01';
+```
+
+![1번 실행 결과](results/01_where.png)
+
+#### 2. 영화를 최신 개봉일 순으로 확인 (ORDER BY)
+
+`DESC`는 큰 값부터 정렬하므로 최신 영화가 먼저 나옵니다.
+
+```sql
+SELECT title, release_date
+FROM movie
+ORDER BY release_date DESC;
+```
+
+![2번 실행 결과](results/02_order_by.png)
+
+#### 3. 가장 최근에 한 예매 5건 확인 (LIMIT)
+
+예매 시각을 최신순으로 정렬한 뒤 위에서 5건만 가져옵니다.
+
+```sql
+SELECT id, member_id, reserved_at
+FROM reservation
+ORDER BY reserved_at DESC
+LIMIT 5;
+```
+
+![3번 실행 결과](results/03_limit.png)
+
+#### 4. 카드로 결제하고 완료된 결제 확인 (WHERE + AND)
+
+`AND`로 두 조건을 모두 만족하는 결제만 남깁니다.
+
+```sql
+SELECT id, paid_at, amount
+FROM payment
+WHERE method = '카드' AND status = '완료';
+```
+
+![4번 실행 결과](results/04_where_and.png)
+
+### 조인
+
+#### 5. 예매마다 예매한 회원 이름 확인 (INNER JOIN)
+
+예매에는 회원 번호만 있어서, 회원 테이블과 연결해 이름을 가져옵니다.
+
+```sql
+SELECT reservation.id, member.name, reservation.seat
+FROM reservation
+INNER JOIN member ON reservation.member_id = member.id;
+```
+
+![5번 실행 결과](results/05_inner_join.png)
+
+#### 6. 누가 어떤 영화를 언제 보는지 확인 (INNER JOIN 2번)
+
+예매를 가운데 두고 회원과 영화를 각각 연결합니다.
+
+```sql
+SELECT member.name, movie.title, reservation.screening_at
+FROM reservation
+INNER JOIN member ON reservation.member_id = member.id
+INNER JOIN movie ON reservation.movie_id = movie.id;
+```
+
+![6번 실행 결과](results/06_inner_join_3tables.png)
+
+#### 7. 예매한 적 없는 회원 확인 (LEFT JOIN)
+
+회원을 모두 남긴 뒤, 예매 쪽이 비어 있는(NULL) 회원만 고릅니다.
+
+```sql
+SELECT member.id, member.name
+FROM member
+LEFT JOIN reservation ON member.id = reservation.member_id
+WHERE reservation.id IS NULL;
+```
+
+![7번 실행 결과](results/07_left_join_member.png)
+
+#### 8. 결제하지 않은 예매 확인 (LEFT JOIN)
+
+예매를 모두 남긴 뒤, 결제 쪽이 비어 있는(NULL) 예매만 고릅니다.
+
+```sql
+SELECT reservation.id, reservation.reserved_at
+FROM reservation
+LEFT JOIN payment ON reservation.id = payment.reservation_id
+WHERE payment.id IS NULL;
+```
+
+![8번 실행 결과](results/08_left_join_payment.png)
+
+### 집계
+
+#### 9. 영화별 예매 건수 확인 (COUNT + GROUP BY)
+
+같은 영화의 예매를 한 묶음으로 만들고 건수를 셉니다. INNER JOIN이라 예매가 없는 영화 2편은 나오지 않습니다.
+
+```sql
+SELECT movie.title, COUNT(*) AS reservation_count
+FROM reservation
+INNER JOIN movie ON reservation.movie_id = movie.id
+GROUP BY movie.id, movie.title;
+```
+
+![9번 실행 결과](results/09_count.png)
+
+#### 10. 결제 수단별 매출 합계 확인, 취소 제외 (SUM + GROUP BY)
+
+완료된 결제만 남기고, 결제 수단별로 금액을 더합니다.
+
+```sql
+SELECT method, SUM(amount) AS total_amount
+FROM payment
+WHERE status = '완료'
+GROUP BY method;
+```
+
+![10번 실행 결과](results/10_sum.png)
+
+#### 11. 결제 수단별 평균 결제 금액 확인, 취소 제외 (AVG + GROUP BY)
+
+완료된 결제만 남기고, 결제 수단별로 금액의 평균을 구합니다.
+
+```sql
+SELECT method, AVG(amount) AS average_amount
+FROM payment
+WHERE status = '완료'
+GROUP BY method;
+```
+
+![11번 실행 결과](results/11_avg.png)
+
+### 서브쿼리
+
+#### 12. 전체 평균보다 비싼 결제 확인 (서브쿼리)
+
+괄호 안에서 전체 평균을 먼저 구하고, 그보다 비싼 결제만 남깁니다.
+
+```sql
+SELECT id, amount, method
+FROM payment
+WHERE amount > (SELECT AVG(amount) FROM payment);
+```
+
+![12번 실행 결과](results/12_subquery.png)
+
+### 수정과 삭제
+
+#### 13. 1번 예매의 좌석을 A1에서 A3으로 변경 (UPDATE)
+
+`WHERE`로 1번 예매만 골라 좌석을 바꿉니다.
+
+```sql
+UPDATE reservation
+SET seat = 'A3'
+WHERE id = 1;
+```
+
+실행 전
+
+![13번 실행 전](results/13_update_before.png)
+
+실행 후
+
+![13번 실행 후](results/13_update_after.png)
+
+#### 14. 결제하지 않은 15번 예매 삭제 (DELETE)
+
+`WHERE`로 15번 예매만 골라 삭제합니다. 결제가 없는 예매라 FK에 막히지 않습니다.
+
+```sql
+DELETE FROM reservation
+WHERE id = 15;
+```
+
+실행 전
+
+![14번 실행 전](results/14_delete_before.png)
+
+실행 후 (삭제되어 0행)
+
+![14번 실행 후](results/14_delete_after.png)
+
+### 인덱스
+
+#### 15. 예매의 회원 번호에 인덱스 만들기 (CREATE INDEX)
+
+회원별 예매를 찾거나 회원과 조인할 때 `member_id`를 자주 사용하기 때문에 적용했습니다. 결과는 인덱스가 만들어졌는지 조회한 화면입니다.
+
+```sql
+CREATE INDEX idx_reservation_member_id
+ON reservation(member_id);
+```
+
+![15번 실행 결과](results/15_index.png)
 
 ## 보너스
 
 ### JOIN과 서브쿼리 비교
 
-"예매한 적 있는 회원"을 두 방식으로 조회했고, 결과는 10명으로 같았습니다.
+"예매한 적 있는 회원"을 두 방식으로 조회했고, 결과는 10명으로 같았습니다. 두 테이블의 컬럼을 함께 보여줄 때는 JOIN이, 있는지 여부만 확인할 때는 서브쿼리가 적합합니다.
 
-| 방식 | 특징 | 결과 |
-|---|---|---|
-| JOIN | 예매 1건마다 1행이 나와서 `DISTINCT`로 중복을 없애야 함. 두 테이블의 컬럼을 함께 보여줄 때 적합 | [보기](results/bonus_01_join.png) |
-| 서브쿼리 (IN) | 예매 목록에 있는지만 검사해서 중복이 없음. 있는지 여부만 확인할 때 읽기 쉬움 | [보기](results/bonus_02_subquery.png) |
+#### JOIN 방식
+
+예매 1건마다 1행이 나오므로 `DISTINCT`로 중복된 회원을 없앱니다.
+
+```sql
+SELECT DISTINCT member.id, member.name
+FROM member
+INNER JOIN reservation ON member.id = reservation.member_id
+ORDER BY member.id;
+```
+
+![JOIN 방식 결과](results/bonus_01_join.png)
+
+#### 서브쿼리 방식
+
+회원 번호가 예매 목록에 있는지만 검사해서 중복이 생기지 않습니다.
+
+```sql
+SELECT id, name
+FROM member
+WHERE id IN (SELECT member_id FROM reservation)
+ORDER BY id;
+```
+
+![서브쿼리 방식 결과](results/bonus_02_subquery.png)
 
 ### 핵심 지표 3개
 
-| 지표 | 값 | 결과 |
-|---|---|---|
-| 총매출 (취소 제외) | 144,000원 | [보기](results/bonus_03_total_sales.png) |
-| 결제 취소율 | 15.4% | [보기](results/bonus_04_cancel_rate.png) |
-| 예매 회원 1인당 평균 예매 건수 | 1.4건 | [보기](results/bonus_05_reservations_per_member.png) |
+#### 총매출: 144,000원
+
+취소를 제외하고 완료된 결제 금액만 더합니다.
+
+```sql
+SELECT SUM(amount) AS total_sales
+FROM payment
+WHERE status = '완료';
+```
+
+![총매출: 144,000원 결과](results/bonus_03_total_sales.png)
+
+#### 결제 취소율: 15.4%
+
+취소된 결제 수를 전체 결제 수로 나눕니다. 소수점이 버려지지 않도록 `100.0`을 곱합니다.
+
+```sql
+SELECT ROUND(100.0 * SUM(CASE WHEN status = '취소' THEN 1 ELSE 0 END) / COUNT(*), 1) AS cancel_rate
+FROM payment;
+```
+
+![결제 취소율: 15.4% 결과](results/bonus_04_cancel_rate.png)
+
+#### 예매 회원 1인당 평균 예매 건수: 1.4건
+
+전체 예매 수를 예매한 회원 수로 나눕니다.
+
+```sql
+SELECT ROUND(1.0 * COUNT(*) / COUNT(DISTINCT member_id), 1) AS reservations_per_member
+FROM reservation;
+```
+
+![예매 회원 1인당 평균 예매 건수: 1.4건 결과](results/bonus_05_reservations_per_member.png)
 
 ### FK 에러 기록
 
